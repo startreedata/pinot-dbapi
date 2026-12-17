@@ -28,6 +28,50 @@ _QUERY_STATS_EXCLUDED_FIELDS = frozenset({
     "aggregationResults",
 })
 
+# httpx (through at least 0.29.0) builds a decoder for every coding listed in
+# Content-Encoding and decompresses each layer without a bound, so a hostile
+# server can stack codings to exhaust client memory or CPU (CVE-2026-142228,
+# CVE-2026-142229). A Pinot broker sends at most one coding, so refuse anything
+# more before httpx builds a decoder or reads the body.
+MAX_CONTENT_CODINGS = 1
+
+# Bound at import so a later swap of httpx.Client / httpx.AsyncClient (by
+# instrumentation or test patches) can't break or bypass the isinstance checks.
+_HTTPX_CLIENT = httpx.Client
+_HTTPX_ASYNC_CLIENT = httpx.AsyncClient
+
+
+def _check_content_encoding(response):
+    codings = [
+        value.strip()
+        for value in response.headers.get_list(
+            "content-encoding", split_commas=True)
+        if value.strip()
+    ]
+    if len(codings) > MAX_CONTENT_CODINGS:
+        raise exceptions.OperationalError(
+            f"Refusing Pinot response with {len(codings)} stacked "
+            f"Content-Encoding values; at most {MAX_CONTENT_CODINGS} "
+            "is allowed."
+        )
+
+
+async def _acheck_content_encoding(response):
+    _check_content_encoding(response)
+
+
+def _install_response_guard(session):
+    """Add the Content-Encoding check to a session's response hooks, once."""
+    if isinstance(session, _HTTPX_ASYNC_CLIENT):
+        hook = _acheck_content_encoding
+    elif isinstance(session, _HTTPX_CLIENT):
+        hook = _check_content_encoding
+    else:
+        return
+    hooks = session.event_hooks["response"]
+    if hook not in hooks:
+        hooks.append(hook)
+
 
 class Type(Enum):
     STRING = 1
@@ -391,6 +435,7 @@ class Cursor:
             self.auth = httpx.DigestAuth(username, password)
 
         self.session.headers.update({"Content-Type": "application/json"})
+        _install_response_guard(self.session)
 
         extra_headers = {}
         if extra_request_headers:

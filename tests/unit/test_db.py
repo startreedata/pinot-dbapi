@@ -1,6 +1,8 @@
 import asyncio
 import datetime
 import gc
+import gzip
+import json
 import threading
 import uuid
 import weakref
@@ -1217,6 +1219,125 @@ class AsyncCursorTest(IsolatedAsyncioTestCase):
             'numEntriesScannedPostFilter': 18,
         })
         self.assertEqual(cursor.timeUsedMs, 5)
+
+
+_GUARD_PAYLOAD = {
+    'numServersResponded': 1, 'numServersQueried': 1,
+    'resultTable': {
+        'dataSchema': {
+            'columnNames': ['value'], 'columnDataTypes': ['STRING']},
+        'rows': [['value']]}}
+
+
+class _RecordingStream(httpx.SyncByteStream, httpx.AsyncByteStream):
+    """Response body that records whether httpx ever started reading it."""
+
+    def __init__(self, body):
+        self.body = body
+        self.was_read = False
+
+    def __iter__(self):
+        self.was_read = True
+        yield self.body
+
+    async def __aiter__(self):
+        self.was_read = True
+        yield self.body
+
+
+def _gzip(data):
+    return gzip.compress(data)
+
+
+class ContentEncodingGuardTest(TestCase):
+    def _connection(self, handler):
+        session = httpx.Client(transport=httpx.MockTransport(handler))
+        self.addCleanup(session.close)
+        return db.Connection(host='localhost', session=session), session
+
+    def test_rejects_stacked_codings_without_reading_body(self):
+        stream = _RecordingStream(_gzip(_gzip(b'{}')))
+        connection, _ = self._connection(lambda request: httpx.Response(
+            200, headers={'Content-Encoding': 'gzip, gzip'}, stream=stream))
+
+        with self.assertRaisesRegex(
+                exceptions.OperationalError, '2 stacked Content-Encoding'):
+            connection.cursor().execute('SELECT value FROM example')
+        self.assertFalse(stream.was_read)
+
+    def test_rejects_codings_split_across_headers(self):
+        stream = _RecordingStream(b'{}')
+        connection, _ = self._connection(lambda request: httpx.Response(
+            200, headers=[('Content-Encoding', 'identity')] * 1000,
+            stream=stream))
+
+        with self.assertRaisesRegex(
+                exceptions.OperationalError, '1000 stacked Content-Encoding'):
+            connection.cursor().execute('SELECT value FROM example')
+        self.assertFalse(stream.was_read)
+
+    def test_accepts_single_gzip_coding(self):
+        body = _gzip(json.dumps(_GUARD_PAYLOAD).encode())
+        connection, _ = self._connection(lambda request: httpx.Response(
+            200, headers={'Content-Encoding': 'gzip'}, content=body))
+
+        cursor = connection.cursor()
+        cursor.execute('SELECT value FROM example')
+        self.assertEqual(cursor.fetchall(), [['value']])
+
+    def test_installs_guard_once_and_keeps_existing_hooks(self):
+        def existing_hook(response):
+            pass
+
+        session = httpx.Client(event_hooks={'response': [existing_hook]})
+        self.addCleanup(session.close)
+        connection = db.Connection(host='localhost', session=session)
+        connection.cursor()
+        connection.cursor()
+
+        self.assertEqual(
+            session.event_hooks['response'],
+            [existing_hook, db._check_content_encoding])
+
+    def test_guards_session_created_by_connection(self):
+        connection = db.Connection(host='localhost')
+        self.addCleanup(connection.close)
+        connection.cursor()
+
+        self.assertIn(
+            db._check_content_encoding,
+            connection.session.event_hooks['response'])
+
+    def test_ignores_non_httpx_session(self):
+        db._install_response_guard(object())
+
+
+class AsyncContentEncodingGuardTest(IsolatedAsyncioTestCase):
+    async def test_rejects_stacked_codings_without_reading_body(self):
+        stream = _RecordingStream(_gzip(_gzip(b'{}')))
+        transport = httpx.MockTransport(lambda request: httpx.Response(
+            200, headers={'Content-Encoding': 'gzip, deflate'},
+            stream=stream))
+        async with httpx.AsyncClient(transport=transport) as session:
+            connection = db.AsyncConnection(host='localhost', session=session)
+            with self.assertRaisesRegex(
+                    exceptions.OperationalError, '2 stacked Content-Encoding'):
+                await connection.cursor().execute('SELECT value FROM example')
+
+        self.assertFalse(stream.was_read)
+        self.assertEqual(
+            session.event_hooks['response'], [db._acheck_content_encoding])
+
+    async def test_accepts_single_gzip_coding(self):
+        body = _gzip(json.dumps(_GUARD_PAYLOAD).encode())
+        transport = httpx.MockTransport(lambda request: httpx.Response(
+            200, headers={'Content-Encoding': 'gzip'}, content=body))
+        async with httpx.AsyncClient(transport=transport) as session:
+            connection = db.AsyncConnection(host='localhost', session=session)
+            cursor = connection.cursor()
+            await cursor.execute('SELECT value FROM example')
+
+        self.assertEqual(cursor.fetchall(), [['value']])
 
 
 class EscapeTest(TestCase):

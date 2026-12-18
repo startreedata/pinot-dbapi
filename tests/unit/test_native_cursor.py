@@ -2,9 +2,10 @@ import asyncio
 from copy import deepcopy
 from datetime import datetime
 import json
+from types import SimpleNamespace
 from unittest.mock import patch
 
-import httpx
+import httpx2
 import pytest
 
 from pinotdb import (
@@ -53,10 +54,10 @@ def cursor_factory(request):
 
         def respond(http_request):
             calls.append(http_request)
-            return httpx.Response(status_code, json=body)
+            return httpx2.Response(status_code, json=body)
 
-        client_type = httpx.AsyncClient if async_mode else httpx.Client
-        client = client_type(transport=httpx.MockTransport(respond))
+        client_type = httpx2.AsyncClient if async_mode else httpx2.Client
+        client = client_type(transport=httpx2.MockTransport(respond))
         clients.append(client)
         cls = db.AsyncCursor if async_mode else db.Cursor
         return cls(host="broker", session=client, **kwargs), calls
@@ -119,7 +120,7 @@ def test_request_configuration_on_single_submission(cursor_factory):
         password="pass", database="telemetry", use_multistage_engine=True,
         query_options="maxRowsInJoin=8",
     )
-    timeout = httpx.Timeout(connect=1, read=2, write=3, pool=4)
+    timeout = httpx2.Timeout(connect=1, read=2, write=3, pool=4)
     run(
         cursor, "execute_native", "SELECT * FROM spans WHERE service=%(s)s",
         {"s": "it's"}, query_options="timeoutMs=500",
@@ -140,6 +141,16 @@ def test_request_configuration_on_single_submission(cursor_factory):
             "timeoutMs=500;maxRowsInJoin=8;useMultistageEngine=true"),
     }
 
+
+
+def test_accepts_timeout_object_from_another_httpx_package(cursor_factory):
+    # Stands in for an httpx.Timeout, which httpx2 would otherwise reject.
+    cursor, calls = cursor_factory()
+    timeout = SimpleNamespace(connect=1.0, read=2.0, write=3.0, pool=4.0)
+
+    run(cursor, "execute_native", "SELECT * FROM spans", timeout=timeout)
+
+    assert calls[0].extensions["timeout"] == vars(timeout)
 
 def test_per_call_auth_and_correlation_override_are_honored(cursor_factory):
     cursor, calls = cursor_factory(username="configured", password="pass")
@@ -202,7 +213,7 @@ def test_allow_partial_returns_native_sql_errors_without_ignoring_them(
 
 def test_http_failure_keeps_raw_stats_but_raises_httpx_error(cursor_factory):
     cursor, calls = cursor_factory(native_payload(), status_code=503)
-    with pytest.raises(httpx.HTTPStatusError) as raised:
+    with pytest.raises(httpx2.HTTPStatusError) as raised:
         run(
             cursor, "execute_native", "SELECT * FROM spans",
             allow_partial=True)
@@ -232,12 +243,12 @@ def test_malformed_schema_is_not_hidden_by_allow_partial(cursor_factory):
 def test_non_json_response_has_expected_transport_or_data_error(
         cursor_factory, status_code):
     cursor, _ = cursor_factory()
-    response = httpx.Response(
+    response = httpx2.Response(
         status_code, text="invalid-json",
-        request=httpx.Request("POST", cursor.url),
+        request=httpx2.Request("POST", cursor.url),
     )
     error_type = (
-        exceptions.DataError if status_code == 200 else httpx.HTTPStatusError)
+        exceptions.DataError if status_code == 200 else httpx2.HTTPStatusError)
     with patch.object(cursor.session, "post", return_value=response) as post:
         with pytest.raises(error_type):
             run(cursor, "execute_native", "SELECT * FROM spans")
@@ -253,8 +264,8 @@ def test_failure_clears_previous_query_evidence(cursor_factory):
     cursor, calls = cursor_factory()
     run(cursor, "execute_native", "SELECT * FROM spans")
     with patch.object(
-            cursor.session, "post", side_effect=httpx.ReadTimeout("late")):
-        with pytest.raises(httpx.ReadTimeout):
+            cursor.session, "post", side_effect=httpx2.ReadTimeout("late")):
+        with pytest.raises(httpx2.ReadTimeout):
             run(cursor, "execute_native", "SELECT * FROM spans")
     assert cursor.native_result is None
     assert cursor.raw_query_response is None
@@ -269,8 +280,8 @@ def test_legacy_attempt_also_clears_prior_native_evidence(cursor_factory):
     cursor, _ = cursor_factory()
     run(cursor, "execute_native", "SELECT * FROM spans")
     with patch.object(
-            cursor.session, "post", side_effect=httpx.ReadTimeout("late")):
-        with pytest.raises(httpx.ReadTimeout):
+            cursor.session, "post", side_effect=httpx2.ReadTimeout("late")):
+        with pytest.raises(httpx2.ReadTimeout):
             run(cursor, "execute", "SELECT * FROM spans")
     assert cursor.native_result is None
     assert cursor.raw_query_response is None
@@ -316,7 +327,7 @@ def test_legacy_fetch_without_conversion_keeps_original_row_containers(
 def test_connection_honors_tls_when_creating_native_cursor(async_mode):
     connection_type = connect_async if async_mode else connect
     client_name = "AsyncClient" if async_mode else "Client"
-    with patch("pinotdb.db.httpx." + client_name) as client:
+    with patch("pinotdb.db.httpx2." + client_name) as client:
         connection = connection_type(
             host="broker", verify_ssl=False, timeout=3)
         connection.cursor()

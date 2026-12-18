@@ -91,6 +91,21 @@ metrics. Both statistics dictionaries exclude result rows, query errors, and
 `traceInfo`. For the full payload, use
 `cursor.raw_query_response["response"]`.
 
+### HTTP client
+
+Broker queries go through [httpx2](https://github.com/pydantic/httpx2), the
+maintained fork of httpx, so pinotdb needs Python 3.11 or newer. To share a
+client, pass `session=httpx2.Client(...)` to `connect` (or an
+`httpx2.AsyncClient` to `connect_async`). If you're upgrading from a pinotdb
+that used httpx:
+
+- A session made with the original `httpx` still works for now, with a
+  `FutureWarning`. Create it with `httpx2` instead.
+- Network and HTTP errors now come from `httpx2`, so catch `httpx2.ReadTimeout`
+  or `httpx2.HTTPStatusError` rather than the `httpx` classes.
+- TLS verification uses the operating system's trust store instead of
+  `certifi`, so a slim container image needs its CA certificates installed.
+
 ### Native query results (9.2+)
 
 `execute_native()` returns a `NativeQueryResult` with column names, native column
@@ -100,7 +115,7 @@ columns. Read `result.rows` directly: `fetchall()` belongs to the DB-API
 `execute()` path.
 
 ```python
-import httpx
+import httpx2
 from pinotdb import connect
 
 sql = "SELECT playerID, yearID FROM baseballStats WHERE yearID >= %(year)s LIMIT 5"
@@ -109,7 +124,7 @@ with connect(host="localhost", port=8000) as cursor:
         sql,
         {"year": 2010},
         query_options="timeoutMs=4000;clientQueryId=example-native",
-        timeout=httpx.Timeout(5.0, connect=1.0),
+        timeout=httpx2.Timeout(5.0, connect=1.0),
     )
     print(result.metadata.completeness, result.columns, len(result.rows))
     stage_stats = cursor.query_statistics.get("stageStats", {})
@@ -137,13 +152,13 @@ async def query_native():
     async with connect_async(host="localhost", port=8000) as cursor:
         return await cursor.execute_native(
             sql, {"year": 2010}, allow_partial=True,
-            timeout=httpx.Timeout(5.0, connect=1.0),
+            timeout=httpx2.Timeout(5.0, connect=1.0),
         )
 ```
 
 Missing result tables or required metadata remain `unknown`; a complete empty
 result retains its schema. Complete execution describes the submitted SQL, not
-full dataset coverage or rows beyond its LIMIT. Per-call HTTPX timeouts bound
+full dataset coverage or rows beyond its LIMIT. Per-call httpx2 timeouts bound
 network phases; they do not guarantee an overall deadline or native cancellation.
 Native calls do not retry automatically. See
 [the runnable sync/async example](examples/native_query.py): run

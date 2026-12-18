@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "pinotdb"
-version = "9.2.3"
+version = "10.0.0"
 description = "Python DB-API and SQLAlchemy dialect for Pinot."
 authors = ["Beto Dealmeida <beto@dealmeida.net>", "Devesh Agrawal <devesh.agrawal@gmail.com>", "Xiang Fu <xiangfu.1024@gmail.com>", "Rong Rong <rongr@apache.org>"]
 license = "MIT"
@@ -9,16 +9,14 @@ packages = [{include = "pinotdb"}]
 homepage = "https://github.com/startreedata/pinot-dbapi"
 
 [tool.poetry.dependencies]
-python = ">=3.10,<4"
+python = ">=3.11,<4"
 ciso8601 = "^2.1.3"
-httpx = ">=0.28.1,<0.30"
+httpx2 = ">=2.18.1,<3"
 sqlalchemy = {version = ">=2.0,<3", optional = true}
 greenlet = {version = ">=3.2.4,<4", optional = true}
 requests = "^2.25.0"
-# Security floors, not exact pins, so users can still pick up later urllib3/h11 fixes.
+# A security floor, not an exact pin, so users can still pick up later urllib3 fixes.
 urllib3 = ">=2.8.0,<3"
-# h11 < 0.16.0 is affected by CVE-2025-43859 (pulled in transitively via httpx/httpcore).
-h11 = ">=0.16.0,<1"
 
 [tool.poetry.extras]
 sqlalchemy = ["sqlalchemy", "requests", "greenlet"]
@@ -28,10 +26,9 @@ coverage = ">=6.5,<8.0"
 pytest = ">=7.1.3,<10.0.0"
 pytest-cov = ">=4,<8"
 parameterized = ">=0.8.1,<0.10.0"
-# tox is the only path to filelock, and every patched filelock (>=4.3.0) needs Python 3.11+.
-# CI runs pytest directly, so keep tox off the 3.10 dev env rather than lock a vulnerable filelock.
-tox = {version = ">=4.65.0,<5.0", python = ">=3.11"}
-filelock = {version = ">=4.3.0,<5.0.0", python = ">=3.11"}
+tox = ">=4.65.0,<5.0"
+# filelock comes in through tox; versions before 4.3.0 have known CVEs.
+filelock = ">=4.3.0,<5.0.0"
 flake8 = ">=5,<8"
 mock = ">=4.0.3,<6.0.0"
 responses = ">=0.22,<0.27"

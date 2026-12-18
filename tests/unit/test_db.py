@@ -3,14 +3,17 @@ import datetime
 import gc
 import gzip
 import json
+import sys
 import threading
+import types
+import warnings
 import uuid
 import weakref
 from typing import Any, Dict, Optional
 from unittest import TestCase
 from unittest.mock import ANY, MagicMock, patch
 
-import httpx
+import httpx2
 import pytest
 
 try:
@@ -34,7 +37,7 @@ class ConnectionTest(TestCase):
         self.assertFalse(connection.is_session_external)
 
     def test_verifies_httpx_session_upon_initializing_if_provided(self):
-        client = httpx.Client()
+        client = httpx2.Client()
 
         connection = db.Connection(session=client)
 
@@ -42,7 +45,7 @@ class ConnectionTest(TestCase):
         self.assertTrue(connection.is_session_external)
 
     def test_verifies_httpx_session(self):
-        client = httpx.Client()
+        client = httpx2.Client()
         connection = db.Connection()
         connection.session = client
 
@@ -81,7 +84,7 @@ class ConnectionTest(TestCase):
 
     def test_gets_cursor_from_connection_with_explicit_session(self):
         connection = db.Connection(
-            host='localhost', session=MagicMock(spec=httpx.Client))
+            host='localhost', session=MagicMock(spec=httpx2.Client))
         connection.session.is_closed = False
 
         cursor = connection.cursor()
@@ -89,7 +92,7 @@ class ConnectionTest(TestCase):
         self.assertIsInstance(cursor, db.Cursor)
 
     def test_renews_session_if_closed_when_getting_cursor(self):
-        session1 = httpx.Client()
+        session1 = httpx2.Client()
         connection = db.Connection(host='localhost', session=session1)
         connection.cursor()
 
@@ -106,9 +109,9 @@ class ConnectionTest(TestCase):
         self.assertTrue(session2.is_closed)
 
     def test_cursor_doesnt_close_session_for_other_cursors(self):
-        transport = httpx.MockTransport(lambda request: httpx.Response(
+        transport = httpx2.MockTransport(lambda request: httpx2.Response(
             200, json={'numServersResponded': 1, 'numServersQueried': 1}))
-        with httpx.Client(transport=transport) as session:
+        with httpx2.Client(transport=transport) as session:
             connection = db.Connection(host='localhost', session=session)
             try:
                 cursor1 = connection.cursor()
@@ -123,7 +126,7 @@ class ConnectionTest(TestCase):
             self.assertFalse(session.is_closed)
 
     def test_doesnt_retain_closed_cursor_results(self):
-        transport = httpx.MockTransport(lambda request: httpx.Response(
+        transport = httpx2.MockTransport(lambda request: httpx2.Response(
             200, json={
                 'numServersResponded': 1, 'numServersQueried': 1,
                 'resultTable': {
@@ -131,7 +134,7 @@ class ConnectionTest(TestCase):
                         'columnNames': ['value'],
                         'columnDataTypes': ['STRING']},
                     'rows': [['value']]}}))
-        with httpx.Client(transport=transport) as session:
+        with httpx2.Client(transport=transport) as session:
             connection = db.Connection(host='localhost', session=session)
             live_cursors = [connection.cursor(), connection.cursor()]
             try:
@@ -152,7 +155,7 @@ class ConnectionTest(TestCase):
 
     def test_starts_not_closed(self):
         connection = db.Connection(
-            host='localhost', session=MagicMock(spec=httpx.Client))
+            host='localhost', session=MagicMock(spec=httpx2.Client))
         cursor = connection.cursor()
 
         self.assertFalse(connection.closed)
@@ -160,7 +163,7 @@ class ConnectionTest(TestCase):
 
     def test_closes_connection(self):
         connection = db.Connection(
-            host='localhost', session=MagicMock(spec=httpx.Client))
+            host='localhost', session=MagicMock(spec=httpx2.Client))
         cursor = connection.cursor()
 
         connection.close()
@@ -170,7 +173,7 @@ class ConnectionTest(TestCase):
 
     def test_closes_connection_even_if_cursor_already_closed(self):
         connection = db.Connection(
-            host='localhost', session=MagicMock(spec=httpx.Client))
+            host='localhost', session=MagicMock(spec=httpx2.Client))
         cursor = connection.cursor()
         cursor.close()
 
@@ -181,7 +184,7 @@ class ConnectionTest(TestCase):
 
     def test_closes_underlying_session_as_well(self):
         connection = db.Connection(
-            host='localhost', session=MagicMock(spec=httpx.Client))
+            host='localhost', session=MagicMock(spec=httpx2.Client))
         # Just to simulate an implicitly created session.
         connection.is_session_external = False
 
@@ -191,7 +194,7 @@ class ConnectionTest(TestCase):
 
     def test_cant_close_connection_twice(self):
         connection = db.Connection(
-            host='localhost', session=MagicMock(spec=httpx.Client))
+            host='localhost', session=MagicMock(spec=httpx2.Client))
 
         connection.close()
 
@@ -217,7 +220,7 @@ class ConnectionTest(TestCase):
         do that.
         """
         connection = db.Connection(
-            host='localhost', session=MagicMock(spec=httpx.Client))
+            host='localhost', session=MagicMock(spec=httpx2.Client))
         connection.session.is_closed = False
         response = connection.session.post.return_value
         response.json.return_value = {
@@ -232,7 +235,7 @@ class ConnectionTest(TestCase):
 
     def test_uses_cursor_in_context_manager_block(self):
         connection = db.Connection(
-            host='localhost', session=MagicMock(spec=httpx.Client))
+            host='localhost', session=MagicMock(spec=httpx2.Client))
         connection.session.is_closed = False
 
         with connection as cursor:
@@ -243,7 +246,7 @@ class ConnectionTest(TestCase):
 
     def test_connects_sync_via_function(self):
         connection = db.connect(
-            host='localhost', session=MagicMock(spec=httpx.Client))
+            host='localhost', session=MagicMock(spec=httpx2.Client))
 
         self.assertIsInstance(connection, db.Connection)
 
@@ -273,7 +276,7 @@ class AsyncConnectionTest(IsolatedAsyncioTestCase):
             await second_close
 
     def test_verifies_httpx_session_upon_initializing_if_provided(self):
-        client = httpx.AsyncClient()
+        client = httpx2.AsyncClient()
 
         connection = db.AsyncConnection(session=client)
 
@@ -281,7 +284,7 @@ class AsyncConnectionTest(IsolatedAsyncioTestCase):
         self.assertTrue(connection.is_session_external)
 
     def test_verifies_httpx_session(self):
-        client = httpx.AsyncClient()
+        client = httpx2.AsyncClient()
         connection = db.AsyncConnection()
         connection.session = client
 
@@ -302,7 +305,7 @@ class AsyncConnectionTest(IsolatedAsyncioTestCase):
 
     async def test_uses_cursor_in_context_manager_block(self):
         connection = db.AsyncConnection(
-            host='localhost', session=MagicMock(spec=httpx.AsyncClient))
+            host='localhost', session=MagicMock(spec=httpx2.AsyncClient))
         connection.session.is_closed = False
 
         async with connection as cursor:
@@ -312,9 +315,9 @@ class AsyncConnectionTest(IsolatedAsyncioTestCase):
         self.assertTrue(cursor.closed)
 
     async def test_cursor_doesnt_close_session_for_other_cursors(self):
-        transport = httpx.MockTransport(lambda request: httpx.Response(
+        transport = httpx2.MockTransport(lambda request: httpx2.Response(
             200, json={'numServersResponded': 1, 'numServersQueried': 1}))
-        async with httpx.AsyncClient(transport=transport) as session:
+        async with httpx2.AsyncClient(transport=transport) as session:
             connection = db.AsyncConnection(host='localhost', session=session)
             try:
                 cursor1 = connection.cursor()
@@ -329,7 +332,7 @@ class AsyncConnectionTest(IsolatedAsyncioTestCase):
             self.assertFalse(session.is_closed)
 
     async def test_doesnt_retain_closed_cursor_results(self):
-        transport = httpx.MockTransport(lambda request: httpx.Response(
+        transport = httpx2.MockTransport(lambda request: httpx2.Response(
             200, json={
                 'numServersResponded': 1, 'numServersQueried': 1,
                 'resultTable': {
@@ -337,7 +340,7 @@ class AsyncConnectionTest(IsolatedAsyncioTestCase):
                         'columnNames': ['value'],
                         'columnDataTypes': ['STRING']},
                     'rows': [['value']]}}))
-        async with httpx.AsyncClient(transport=transport) as session:
+        async with httpx2.AsyncClient(transport=transport) as session:
             connection = db.AsyncConnection(host='localhost', session=session)
             live_cursors = [connection.cursor(), connection.cursor()]
             try:
@@ -357,7 +360,7 @@ class AsyncConnectionTest(IsolatedAsyncioTestCase):
             self.assertFalse(session.is_closed)
 
     async def test_renews_session_if_closed_when_getting_cursor(self):
-        session1 = httpx.AsyncClient()
+        session1 = httpx2.AsyncClient()
         connection = db.AsyncConnection(host='localhost', session=session1)
         connection.cursor()
 
@@ -375,7 +378,7 @@ class AsyncConnectionTest(IsolatedAsyncioTestCase):
 
     async def test_closes_connection_even_if_cursor_already_closed(self):
         connection = db.AsyncConnection(
-            host='localhost', session=MagicMock(spec=httpx.AsyncClient))
+            host='localhost', session=MagicMock(spec=httpx2.AsyncClient))
         cursor = connection.cursor()
         await cursor.close()
 
@@ -386,7 +389,7 @@ class AsyncConnectionTest(IsolatedAsyncioTestCase):
 
     async def test_closes_underlying_session_as_well(self):
         connection = db.AsyncConnection(
-            host='localhost', session=MagicMock(spec=httpx.AsyncClient))
+            host='localhost', session=MagicMock(spec=httpx2.AsyncClient))
         # Just to simulate an implicitly created session.
         connection.is_session_external = False
 
@@ -404,7 +407,7 @@ class AsyncConnectionTest(IsolatedAsyncioTestCase):
         do that.
         """
         connection = db.AsyncConnection(
-            host='localhost', session=AsyncMock(spec=httpx.AsyncClient))
+            host='localhost', session=AsyncMock(spec=httpx2.AsyncClient))
         connection.session.is_closed = False
         response = connection.session.post.return_value
         response.json = MagicMock()
@@ -501,7 +504,7 @@ def test_closes_cursor_created_during_connection_close(
 
         assert connection.session is session
     finally:
-        if isinstance(session, httpx.AsyncClient):
+        if isinstance(session, httpx2.AsyncClient):
             asyncio.run(session.aclose())
         else:
             session.close()
@@ -518,7 +521,7 @@ class CursorTest(TestCase):
             use_multistage_engine: bool = False,
     ) -> db.Cursor:
         cursor = db.Cursor(
-            host='localhost', session=MagicMock(spec=httpx.Client),
+            host='localhost', session=MagicMock(spec=httpx2.Client),
             debug=debug, username=username, password=password,
             preserve_types=preserve_types,
             use_multistage_engine=use_multistage_engine,
@@ -538,20 +541,20 @@ class CursorTest(TestCase):
         return cursor
 
     def test_instantiates_with_basic_url(self):
-        cursor = db.Cursor(host='localhost', session=httpx.Client())
+        cursor = db.Cursor(host='localhost', session=httpx2.Client())
 
         self.assertEqual(cursor.url, 'http://localhost:8099/query/sql')
 
     def test_instantiates_with_auth(self):
         cursor = db.Cursor(
-            host='localhost', session=httpx.Client(),
+            host='localhost', session=httpx2.Client(),
             username='john', password='my-pass')
 
-        self.assertIsInstance(cursor.auth, httpx.DigestAuth)
+        self.assertIsInstance(cursor.auth, httpx2.DigestAuth)
 
     def test_instantiates_with_extra_headers(self):
         cursor = db.Cursor(
-            host='localhost', session=httpx.Client(),
+            host='localhost', session=httpx2.Client(),
             extra_request_headers='foo=bar,baz=yo,Authorization=Bearer foo=')
 
         self.assertEqual(cursor.session.headers['foo'], 'bar')
@@ -559,12 +562,12 @@ class CursorTest(TestCase):
         self.assertEqual(cursor.session.headers['Authorization'], 'Bearer foo=')
 
     def test_checks_valid_exception_if_not_containing_error_code(self):
-        cursor = db.Cursor(host='localhost', session=httpx.Client())
+        cursor = db.Cursor(host='localhost', session=httpx2.Client())
 
         self.assertTrue(cursor.is_valid_exception({}))
 
     def test_checks_valid_exception_if_error_code_not_ignored(self):
-        cursor = db.Cursor(host='localhost', session=httpx.Client())
+        cursor = db.Cursor(host='localhost', session=httpx2.Client())
 
         self.assertTrue(cursor.is_valid_exception({
             'errorCode': 123,
@@ -572,7 +575,7 @@ class CursorTest(TestCase):
 
     def test_checks_invalid_exception_if_error_code_ignored(self):
         cursor = db.Cursor(
-            host='localhost', session=httpx.Client(),
+            host='localhost', session=httpx2.Client(),
             ignore_exception_error_codes='123,234')
 
         self.assertFalse(cursor.is_valid_exception({
@@ -580,7 +583,7 @@ class CursorTest(TestCase):
         }))
 
     def test_cant_close_connection_twice(self):
-        cursor = db.Cursor(host='localhost', session=httpx.Client())
+        cursor = db.Cursor(host='localhost', session=httpx2.Client())
 
         cursor.close()
 
@@ -588,7 +591,7 @@ class CursorTest(TestCase):
             cursor.close()
 
     def test_doesnt_close_underlying_session_as_well(self):
-        with httpx.Client() as session:
+        with httpx2.Client() as session:
             cursor = db.Cursor(host='localhost', session=session)
 
             cursor.close()
@@ -596,51 +599,51 @@ class CursorTest(TestCase):
             self.assertFalse(session.is_closed)
 
     def test_bypasses_session_close_if_already_closed(self):
-        cursor = db.Cursor(host='localhost', session=httpx.Client())
+        cursor = db.Cursor(host='localhost', session=httpx2.Client())
         cursor.session.close()
 
         cursor.close()
 
     def test_checks_sufficient_responded_0_queried_0_responded(self):
-        cursor = db.Cursor(host='localhost', session=httpx.Client())
+        cursor = db.Cursor(host='localhost', session=httpx2.Client())
 
         cursor.check_sufficient_responded('foo', 0, 0)
 
     def test_checks_sufficient_responded_min1_queried_min1_responded(self):
-        cursor = db.Cursor(host='localhost', session=httpx.Client())
+        cursor = db.Cursor(host='localhost', session=httpx2.Client())
 
         with self.assertRaises(exceptions.DatabaseError):
             cursor.check_sufficient_responded('foo', -1, -1)
 
     def test_checks_sufficient_responded_3_queried_3_responded(self):
-        cursor = db.Cursor(host='localhost', session=httpx.Client())
+        cursor = db.Cursor(host='localhost', session=httpx2.Client())
 
         cursor.check_sufficient_responded('foo', 3, 3)
 
     def test_checks_sufficient_responded_5_queried_3_responded(self):
         cursor = db.Cursor(
-            host='localhost', session=httpx.Client(),
+            host='localhost', session=httpx2.Client(),
             acceptable_respond_fraction=2)
 
         cursor.check_sufficient_responded('foo', 5, 3)
 
     def test_checks_sufficient_responded_4_queried_half_responded(self):
         cursor = db.Cursor(
-            host='localhost', session=httpx.Client(),
+            host='localhost', session=httpx2.Client(),
             acceptable_respond_fraction=0.5)
 
         cursor.check_sufficient_responded('foo', 4, 2)
 
     def test_checks_sufficient_responded_but_zero_needed(self):
         cursor = db.Cursor(
-            host='localhost', session=httpx.Client(),
+            host='localhost', session=httpx2.Client(),
             acceptable_respond_fraction=0)
 
         cursor.check_sufficient_responded('foo', 10, 0)
 
     def test_does_not_allow_fetching_if_not_executed_yet(self):
         cursor = db.Cursor(
-            host='localhost', session=httpx.Client())
+            host='localhost', session=httpx2.Client())
 
         with self.assertRaises(exceptions.Error):
             cursor.fetchone()
@@ -812,7 +815,7 @@ class CursorTest(TestCase):
 
     def test_raises_database_error_if_problem_with_json(self):
         cursor = db.Cursor(
-            host='localhost', session=MagicMock(spec=httpx.Client))
+            host='localhost', session=MagicMock(spec=httpx2.Client))
         cursor.session.is_closed = False
         response = cursor.session.post.return_value
         response.json.side_effect = ValueError()
@@ -1137,7 +1140,7 @@ class AsyncCursorTest(IsolatedAsyncioTestCase):
             preserve_types: bool = False,
     ) -> db.AsyncCursor:
         cursor = db.AsyncCursor(
-            host='localhost', session=AsyncMock(spec=httpx.AsyncClient),
+            host='localhost', session=AsyncMock(spec=httpx2.AsyncClient),
             debug=debug, username=username, password=password,
             preserve_types=preserve_types,
         )
@@ -1150,7 +1153,7 @@ class AsyncCursorTest(IsolatedAsyncioTestCase):
             payload['resultTable'] = result_table
         if extra_payload:
             payload.update(extra_payload)
-        response = httpx.Response(200, json=payload)
+        response = httpx2.Response(200, json=payload)
         cursor.session.post.return_value = response
         return cursor
 
@@ -1229,8 +1232,8 @@ _GUARD_PAYLOAD = {
         'rows': [['value']]}}
 
 
-class _RecordingStream(httpx.SyncByteStream, httpx.AsyncByteStream):
-    """Response body that records whether httpx ever started reading it."""
+class _RecordingStream(httpx2.SyncByteStream, httpx2.AsyncByteStream):
+    """Response body that records whether httpx2 ever started reading it."""
 
     def __init__(self, body):
         self.body = body
@@ -1251,13 +1254,13 @@ def _gzip(data):
 
 class ContentEncodingGuardTest(TestCase):
     def _connection(self, handler):
-        session = httpx.Client(transport=httpx.MockTransport(handler))
+        session = httpx2.Client(transport=httpx2.MockTransport(handler))
         self.addCleanup(session.close)
         return db.Connection(host='localhost', session=session), session
 
     def test_rejects_stacked_codings_without_reading_body(self):
         stream = _RecordingStream(_gzip(_gzip(b'{}')))
-        connection, _ = self._connection(lambda request: httpx.Response(
+        connection, _ = self._connection(lambda request: httpx2.Response(
             200, headers={'Content-Encoding': 'gzip, gzip'}, stream=stream))
 
         with self.assertRaisesRegex(
@@ -1267,7 +1270,7 @@ class ContentEncodingGuardTest(TestCase):
 
     def test_rejects_codings_split_across_headers(self):
         stream = _RecordingStream(b'{}')
-        connection, _ = self._connection(lambda request: httpx.Response(
+        connection, _ = self._connection(lambda request: httpx2.Response(
             200, headers=[('Content-Encoding', 'identity')] * 1000,
             stream=stream))
 
@@ -1278,7 +1281,7 @@ class ContentEncodingGuardTest(TestCase):
 
     def test_accepts_single_gzip_coding(self):
         body = _gzip(json.dumps(_GUARD_PAYLOAD).encode())
-        connection, _ = self._connection(lambda request: httpx.Response(
+        connection, _ = self._connection(lambda request: httpx2.Response(
             200, headers={'Content-Encoding': 'gzip'}, content=body))
 
         cursor = connection.cursor()
@@ -1289,7 +1292,7 @@ class ContentEncodingGuardTest(TestCase):
         def existing_hook(response):
             pass
 
-        session = httpx.Client(event_hooks={'response': [existing_hook]})
+        session = httpx2.Client(event_hooks={'response': [existing_hook]})
         self.addCleanup(session.close)
         connection = db.Connection(host='localhost', session=session)
         connection.cursor()
@@ -1315,10 +1318,10 @@ class ContentEncodingGuardTest(TestCase):
 class AsyncContentEncodingGuardTest(IsolatedAsyncioTestCase):
     async def test_rejects_stacked_codings_without_reading_body(self):
         stream = _RecordingStream(_gzip(_gzip(b'{}')))
-        transport = httpx.MockTransport(lambda request: httpx.Response(
+        transport = httpx2.MockTransport(lambda request: httpx2.Response(
             200, headers={'Content-Encoding': 'gzip, deflate'},
             stream=stream))
-        async with httpx.AsyncClient(transport=transport) as session:
+        async with httpx2.AsyncClient(transport=transport) as session:
             connection = db.AsyncConnection(host='localhost', session=session)
             with self.assertRaisesRegex(
                     exceptions.OperationalError, '2 stacked Content-Encoding'):
@@ -1330,14 +1333,94 @@ class AsyncContentEncodingGuardTest(IsolatedAsyncioTestCase):
 
     async def test_accepts_single_gzip_coding(self):
         body = _gzip(json.dumps(_GUARD_PAYLOAD).encode())
-        transport = httpx.MockTransport(lambda request: httpx.Response(
+        transport = httpx2.MockTransport(lambda request: httpx2.Response(
             200, headers={'Content-Encoding': 'gzip'}, content=body))
-        async with httpx.AsyncClient(transport=transport) as session:
+        async with httpx2.AsyncClient(transport=transport) as session:
             connection = db.AsyncConnection(host='localhost', session=session)
             cursor = connection.cursor()
             await cursor.execute('SELECT value FROM example')
 
         self.assertEqual(cursor.fetchall(), [['value']])
+
+
+def _fake_legacy_httpx():
+    """Stand-in for the original httpx package, which isn't a dependency."""
+    module = types.ModuleType('httpx')
+
+    class _BaseClient:
+        def __init__(self):
+            self.event_hooks = {'request': [], 'response': []}
+            self.headers = httpx2.Headers()
+            self.is_closed = False
+
+    module.Client = type('Client', (_BaseClient,), {})
+    module.AsyncClient = type('AsyncClient', (_BaseClient,), {})
+    return module
+
+
+class LegacyHttpxSessionTest(TestCase):
+    def setUp(self):
+        self.legacy = _fake_legacy_httpx()
+        patcher = patch.dict(sys.modules, {'httpx': self.legacy})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_accepts_legacy_sync_session_with_warning(self):
+        session = self.legacy.Client()
+
+        with self.assertWarnsRegex(FutureWarning, 'create it with httpx2'):
+            connection = db.Connection(host='localhost', session=session)
+        connection.cursor()
+
+        self.assertIs(connection.session, session)
+        self.assertEqual(
+            session.event_hooks['response'], [db._check_content_encoding])
+
+    def test_accepts_legacy_async_session_with_warning(self):
+        session = self.legacy.AsyncClient()
+
+        with self.assertWarnsRegex(FutureWarning, 'create it with httpx2'):
+            connection = db.AsyncConnection(host='localhost', session=session)
+        connection.cursor()
+
+        self.assertEqual(
+            session.event_hooks['response'], [db._acheck_content_encoding])
+
+    def test_rejects_legacy_session_of_the_wrong_kind(self):
+        with self.assertRaisesRegex(AssertionError, 'expected httpx2.Client'):
+            db.Connection(host='localhost', session=self.legacy.AsyncClient())
+        with self.assertRaisesRegex(
+                AssertionError, 'expected httpx2.AsyncClient'):
+            db.AsyncConnection(host='localhost', session=self.legacy.Client())
+
+    def test_httpx2_session_does_not_warn(self):
+        session = httpx2.Client()
+        self.addCleanup(session.close)
+
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            db.Connection(host='localhost', session=session)
+
+    def test_ignores_httpx_aliased_to_httpx2(self):
+        with patch.dict(sys.modules, {'httpx': httpx2}):
+            self.assertIsNone(db._session_kind(object()))
+
+    def test_ignores_httpx_module_without_clients(self):
+        with patch.dict(sys.modules, {'httpx': types.ModuleType('httpx')}):
+            with self.assertRaises(AssertionError):
+                db.Connection(host='localhost', session=object())
+
+    def test_converts_foreign_timeout_objects_to_tuples(self):
+        legacy_timeout = types.SimpleNamespace(
+            connect=1.0, read=2.0, write=3.0, pool=4.0)
+
+        self.assertEqual(
+            db._portable_timeout(legacy_timeout), (1.0, 2.0, 3.0, 4.0))
+        self.assertEqual(
+            db._portable_timeout(httpx2.Timeout(5.0, connect=1.0)),
+            (1.0, 5.0, 5.0, 5.0))
+        self.assertEqual(db._portable_timeout(5.0), 5.0)
+        self.assertIsNone(db._portable_timeout(None))
 
 
 class EscapeTest(TestCase):

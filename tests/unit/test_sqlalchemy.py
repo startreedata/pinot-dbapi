@@ -219,6 +219,46 @@ class PinotDialectTest(PinotTestCase):
         with self.assertRaises(exceptions.DatabaseError):
             self.dialect.get_metadata_from_controller('some-path')
 
+    def test_verify_ssl_only_turns_off_for_explicit_false_values(self):
+        cases = {
+            'true': True, 'True': True, '1': True, 'yes': True, 'on': True,
+            '%20true': True, 'typo': True, '': True,
+            'false': False, 'False': False, '0': False, 'no': False,
+            'off': False, '%20FALSE%20': False,
+        }
+        for value, expected in cases.items():
+            with self.subTest(verify_ssl=value):
+                dialect = ps.PinotHTTPSDialect()
+                url = make_url(
+                    'pinot+https://broker:443/query/sql?controller='
+                    f'https://controller:9000/&verify_ssl={value}')
+
+                _, cparams = dialect.create_connect_args(url)
+
+                self.assertIs(cparams['verify_ssl'], expected)
+                self.assertIs(dialect._verify_ssl, expected)
+
+    def test_verify_ssl_accepts_booleans_and_numbers(self):
+        for value, expected in ((True, True), (False, False),
+                                (1, True), (0, False), (None, True)):
+            with self.subTest(verify_ssl=value):
+                self.assertIs(ps._parse_verify_ssl(value), expected)
+
+    def test_controller_request_has_a_timeout(self):
+        url = make_url(
+            'pinot://localhost:8000/query/sql?controller='
+            'http://localhost:9000/&timeout=3')
+        for create_args, expected in ((False, ps.DEFAULT_TIMEOUT), (True, 3)):
+            with self.subTest(timeout=expected):
+                dialect = ps.PinotDialect(server='http://localhost:9000/')
+                if create_args:
+                    dialect.create_connect_args(url)
+                with patch.object(ps.requests, 'get') as get:
+                    get.return_value.json.return_value = {}
+                    dialect.get_metadata_from_controller('tables')
+
+                self.assertEqual(get.call_args.kwargs['timeout'], expected)
+
     def test_gets_schema_names(self):
         names = self.dialect.get_schema_names('some connection')
         self.assertEqual(names, ['default'])

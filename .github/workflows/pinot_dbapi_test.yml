@@ -21,7 +21,6 @@ name: Pinot DB API Tests
 
 permissions:
   contents: read
-  id-token: write
 
 on:
   push:
@@ -48,6 +47,8 @@ jobs:
     name: Pinot DB API Integration Test Set
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Pull Pinot Docker Image
         uses: ./.github/actions/pull-docker-image
         with:
@@ -100,6 +101,8 @@ jobs:
     name: Pinot DB API Unit Test Set
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v7
         with:

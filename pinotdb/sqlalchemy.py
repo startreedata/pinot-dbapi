@@ -19,6 +19,21 @@ import json
 
 logger = logging.getLogger(__name__)
 
+# Seconds to wait on the broker and controller when no timeout is configured.
+DEFAULT_TIMEOUT = 10.0
+
+_VERIFY_SSL_OFF = frozenset({"false", "0", "no", "off"})
+
+
+def _parse_verify_ssl(value):
+    """Read a verify_ssl option, failing closed.
+
+    Only an explicit false value turns TLS verification off. Anything else,
+    including a typo or "1"/"yes"/"on", keeps it on, so a URL like
+    ``?verify_ssl=1`` can't silently disable certificate checks.
+    """
+    return str(value).strip().lower() not in _VERIFY_SSL_OFF
+
 
 class PinotCompiler(compiler.SQLCompiler):
     def visit_select(self, select, **kwargs):
@@ -388,9 +403,8 @@ class PinotDialect(default.DefaultDialect):
         if "database" in kwargs:
             kwargs["database"] = self._database = kwargs.pop("database")
         kwargs["debug"] = self._debug = bool(kwargs.get("debug", False))
-        kwargs["verify_ssl"] = self._verify_ssl = (
-            str(kwargs.get("verify_ssl", "true")).lower() in ['true']
-        )
+        kwargs["verify_ssl"] = self._verify_ssl = _parse_verify_ssl(
+            kwargs.get("verify_ssl", True))
         kwargs["timeout"] = self._timeout = (
             float(kwargs.get('timeout'))
             if kwargs.get('timeout')
@@ -430,7 +444,8 @@ class PinotDialect(default.DefaultDialect):
             "username": url.username,
             "password": url.password,
             "verify_ssl": self._verify_ssl or True,
-            "timeout": float(self._timeout) if self._timeout else 10.0,
+            "timeout": (
+                float(self._timeout) if self._timeout else DEFAULT_TIMEOUT),
         }
         if self.engine_type == "multi_stage":
             kwargs.update({"use_multistage_engine": True})
@@ -461,6 +476,7 @@ class PinotDialect(default.DefaultDialect):
             headers=headers,
             verify=self._verify_ssl,
             auth=auth,
+            timeout=self._timeout or DEFAULT_TIMEOUT,
         )
         try:
             result = r.json()

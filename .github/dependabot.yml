@@ -7,6 +7,10 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # Let new releases age a week before proposing them (security updates
+    # are not delayed), so a hijacked release is likelier to be caught first.
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 10
     labels:
       - "dependencies"
@@ -17,6 +21,10 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # Let new releases age a week before proposing them (security updates
+    # are not delayed), so a hijacked release is likelier to be caught first.
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     labels:
       - "dependencies"

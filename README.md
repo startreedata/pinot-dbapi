@@ -449,7 +449,8 @@ The workflow then:
 3. Builds the package.
 4. Generates a changelog from the previous `release-*` tag.
 5. Publishes `pinotdb` to [PyPI](https://pypi.org/project/pinotdb/).
-6. Pushes the `release-<version>` tag on that commit and creates a GitHub Release.
+6. Pushes the `release-<version>` tag on that commit and creates a GitHub Release
+   with that changelog as its notes.
 
 ### GitHub Actions release workflow
 

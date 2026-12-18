@@ -224,6 +224,9 @@ pinot+https://<my-user>:<my-password>@<pinot-broker-host>:<pinot-broker-port><pi
 E.g.
 `pinot+https://my-user:my-password@my-secure-pinot-broker:443/query/sql?controller=https://my-secure-pinot-controller/&&verify_ssl=true`.
 
+TLS certificates are verified by default. Only `verify_ssl=false` (or `0`,
+`no`, `off`) turns that off; any other value keeps verification on.
+
 Below are some sample scripts to query pinot using SQLAlchemy 2.x:
 
 ```python

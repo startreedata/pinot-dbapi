@@ -130,6 +130,8 @@ jobs:
         run: |
           git tag "$RELEASE_TAG"
           git push origin "refs/tags/$RELEASE_TAG"
+      # changelog.md already lists the changes and the compare link, so GitHub's
+      # generated notes stay off; they would add the same list a second time.
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
@@ -138,6 +140,5 @@ jobs:
           body_path: changelog.md
           draft: false
           prerelease: ${{ contains(env.PINOTDB_VERSION, '-') }}
-          generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ github.token }}

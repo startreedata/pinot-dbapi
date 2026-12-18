@@ -89,25 +89,15 @@ tox
 
 ## Release (maintainers)
 
-From `README.md`:
+See the Release section of `README.md` for details. In short:
 
-- **Configure PyPI token** (one-time):
-
-```bash
-poetry config pypi-token.pypi <token>
-```
-
-- **Bump version**:
+- **Bump the version in a pull request** (`master` is protected, so nothing pushes to it directly):
 
 ```bash
-poetry version patch
+poetry version <new_version>
 ```
 
-- **Build and publish**:
-
-```bash
-poetry build
-poetry publish
-```
-
-There is also a GitHub Actions workflow for publishing (see `README.md`).
+- **Release the merged commit** with the `Pinotdb Pypi Publisher` workflow
+  (`.github/workflows/pinotdb-pypi-publisher.yml`), passing the same `version`.
+  It checks that `pyproject.toml` matches, builds, pushes the `release-<version>`
+  tag, creates the GitHub Release and publishes to PyPI. It never pushes commits.

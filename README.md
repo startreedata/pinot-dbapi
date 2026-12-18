@@ -415,43 +415,49 @@ After you make sure you have them installed, test the library:
 
 ## Release
 
-The preferred release path is the GitHub Actions workflow:
+Releases go through the GitHub Actions workflow
 [Pinotdb Pypi Publisher](https://github.com/startreedata/pinot-dbapi/actions/workflows/pinotdb-pypi-publisher.yml).
+`master` is protected, so the version bump lands through a normal pull request
+first, and the workflow releases that commit as-is without pushing to any branch.
 
-It will:
+1. Open a pull request that bumps the version with `poetry version <new_version>`
+   (it only changes `pyproject.toml`), and merge it once CI passes.
+2. Open the workflow page, click `Run workflow`, and enter the same `version`.
 
-1. Check out the selected branch.
-2. Bump `pyproject.toml` to the requested version.
-3. Generate a changelog from the previous `release-*` tag.
-4. Commit the version bump and create the `release-<version>` tag.
-5. Create a GitHub Release.
-6. Build and publish `pinotdb` to [PyPI](https://pypi.org/project/pinotdb/).
+The workflow then:
+
+1. Checks out `ref` and checks that `pyproject.toml` already has `version`.
+2. Checks that the `release-<version>` tag and the PyPI release don't exist yet.
+3. Builds the package.
+4. Generates a changelog from the previous `release-*` tag.
+5. Pushes the `release-<version>` tag on that commit and creates a GitHub Release.
+6. Publishes `pinotdb` to [PyPI](https://pypi.org/project/pinotdb/).
 
 ### GitHub Actions release workflow
 
-Before using the workflow, make sure the repository has these GitHub Actions secrets:
+The workflow needs these GitHub Actions secrets:
 
-1. `RELEASE_PAT`
-2. `PYPI_USERNAME`
-3. `PYPI_PASSWORD`
+1. `PYPI_USERNAME`
+2. `PYPI_PASSWORD`
 
 If you are publishing with a PyPI API token, set:
 
 1. `PYPI_USERNAME=__token__`
 2. `PYPI_PASSWORD=<your_api_token_generated_from_pypi.org>`
 
-Then open the workflow page and click `Run workflow`.
-
 Inputs:
 
-1. `ref`: Branch to release from. Defaults to `master`.
-2. `version`: Exact version to release, for example `9.0.1`.
+1. `ref`: Branch, tag or commit to release. Defaults to `master`.
+2. `version`: Exact version to release, for example `9.2.4`. It must match
+   `pyproject.toml` at `ref`, or the run stops before tagging or publishing.
 
 Notes:
 
-1. `ref` must be a branch name on `origin`. The workflow commits the version bump back to that branch before creating the release tag.
-2. The release tag format is `release-<version>`.
-3. `RELEASE_PAT` must be able to push to the protected release branch, for example `master`.
+1. The release tag format is `release-<version>`.
+2. The workflow only pushes the release tag, so the default workflow token is
+   enough; it needs no token that can bypass branch protection.
+3. If a run fails after the tag is pushed, finish the remaining steps by hand
+   from that tag (see Manual release) rather than re-running the workflow.
 
 ### Manual release
 
@@ -469,19 +475,14 @@ Or publish with username and password:
 $ poetry publish --username=<your_username> --password='<your_password>'
 ```
 
-Then run the release steps:
+Then, from a checkout of the commit to release (its `pyproject.toml` already at
+the new version, merged through a pull request), run the release steps:
 
 ```bash
-$ BRANCH=master
-$ VERSION=<new_version>
-$ poetry version "$VERSION"
 $ PINOTDB_VERSION=$(poetry version -s)
 $ poetry build
 $ poetry publish
-$ git add pyproject.toml
-$ git commit -m "Update version to pinotdb ${PINOTDB_VERSION}"
 $ git tag "release-${PINOTDB_VERSION}"
-$ git push origin "HEAD:${BRANCH}"
 $ git push origin "release-${PINOTDB_VERSION}"
 $ gh release create "release-${PINOTDB_VERSION}" \
     --title "Release release-${PINOTDB_VERSION}" \

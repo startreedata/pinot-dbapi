@@ -445,8 +445,8 @@ The workflow then:
 2. Checks that the `release-<version>` tag and the PyPI release don't exist yet.
 3. Builds the package.
 4. Generates a changelog from the previous `release-*` tag.
-5. Pushes the `release-<version>` tag on that commit and creates a GitHub Release.
-6. Publishes `pinotdb` to [PyPI](https://pypi.org/project/pinotdb/).
+5. Publishes `pinotdb` to [PyPI](https://pypi.org/project/pinotdb/).
+6. Pushes the `release-<version>` tag on that commit and creates a GitHub Release.
 
 ### GitHub Actions release workflow
 
@@ -471,8 +471,12 @@ Notes:
 1. The release tag format is `release-<version>`.
 2. The workflow only pushes the release tag, so the default workflow token is
    enough; it needs no token that can bypass branch protection.
-3. If a run fails after the tag is pushed, finish the remaining steps by hand
-   from that tag (see Manual release) rather than re-running the workflow.
+3. PyPI never accepts a version again once it has been used, even if that
+   upload was deleted, so publishing comes before tagging: a refused version
+   leaves nothing behind, and you can bump to the next one and retry.
+4. If a run fails after PyPI accepted the upload, push the tag and create the
+   GitHub Release by hand (see Manual release) rather than re-running the
+   workflow.
 
 ### Manual release
 

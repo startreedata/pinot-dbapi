@@ -99,5 +99,5 @@ poetry version <new_version>
 
 - **Release the merged commit** with the `Pinotdb Pypi Publisher` workflow
   (`.github/workflows/pinotdb-pypi-publisher.yml`), passing the same `version`.
-  It checks that `pyproject.toml` matches, builds, pushes the `release-<version>`
-  tag, creates the GitHub Release and publishes to PyPI. It never pushes commits.
+  It checks that `pyproject.toml` matches, builds, publishes to PyPI, then pushes
+  the `release-<version>` tag and creates the GitHub Release. It never pushes commits.

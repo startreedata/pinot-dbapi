@@ -1,7 +1,7 @@
 import asyncio
 import time
 
-import httpx
+import httpx2
 from pinotdb import connect_async
 
 
@@ -18,7 +18,7 @@ async def run_pinot_async_example():
             print(row)
 
     # Externally managed client session can also be passed to connect_async
-    session = httpx.AsyncClient(verify=False)
+    session = httpx2.AsyncClient(verify=False)
     conn = connect_async(
         host='localhost', port=8000, path='/query/sql', scheme='http',
         verify_ssl=False, session=session, extra_request_headers="Database=default")

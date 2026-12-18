@@ -1,7 +1,7 @@
 from pinotdb import connect
 import time
 import pytest
-import httpx
+import httpx2
 
 ## Start Pinot Quickstart Batch
 ## docker run --name pinot-quickstart -p 2123:2123 -p 9000:9000 -p 8000:8000 \
@@ -36,7 +36,7 @@ def run_pinot_quickstart_timeout_example() -> None:
     curs = conn.cursor()
     sql = "SELECT AirlineID, sum(Cancelled) FROM airlineStats WHERE Year > 2010 GROUP BY AirlineID LIMIT 5"
     print(f"Sending SQL to Pinot: {sql}")
-    with pytest.raises(httpx.ReadTimeout):
+    with pytest.raises(httpx2.ReadTimeout):
         curs.execute(sql)
     conn.close()
 

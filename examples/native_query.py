@@ -3,7 +3,7 @@
 import argparse
 import asyncio
 
-import httpx
+import httpx2
 
 from pinotdb import NativeQueryResult, connect, connect_async
 
@@ -33,7 +33,7 @@ def run_sync() -> None:
         result = cursor.execute_native(
             SQL, PARAMETERS,
             query_options="timeoutMs=4000;clientQueryId=example-native-sync",
-            timeout=httpx.Timeout(5.0, connect=1.0),
+            timeout=httpx2.Timeout(5.0, connect=1.0),
             allow_partial=True,
         )
         show_evidence(result)
@@ -44,7 +44,7 @@ async def run_async() -> None:
         result = await cursor.execute_native(
             SQL, PARAMETERS,
             query_options="timeoutMs=4000;clientQueryId=example-native-async",
-            timeout=httpx.Timeout(5.0, connect=1.0),
+            timeout=httpx2.Timeout(5.0, connect=1.0),
             allow_partial=True,
         )
         show_evidence(result)

@@ -1,4 +1,6 @@
 import asyncio
+import sys
+import warnings
 from functools import wraps
 from threading import Lock
 from typing import Any
@@ -12,7 +14,7 @@ from collections import namedtuple
 from enum import Enum
 from pprint import pformat
 
-import httpx
+import httpx2
 from urllib import parse
 
 from pinotdb import exceptions
@@ -28,17 +30,66 @@ _QUERY_STATS_EXCLUDED_FIELDS = frozenset({
     "aggregationResults",
 })
 
-# httpx (through at least 0.29.0) builds a decoder for every coding listed in
-# Content-Encoding and decompresses each layer without a bound, so a hostile
-# server can stack codings to exhaust client memory or CPU (CVE-2026-142228,
-# CVE-2026-142229). A Pinot broker sends at most one coding, so refuse anything
-# more before httpx builds a decoder or reads the body.
+# A Pinot broker sends at most one Content-Encoding, so refuse anything more
+# before a decoder is built or the body is read. httpx2 already caps the chain
+# at 5, but a session made with the original httpx (through at least 0.29.0)
+# decodes every listed coding without a bound (CVE-2026-142228,
+# CVE-2026-142229).
 MAX_CONTENT_CODINGS = 1
 
-# Bound at import so a later swap of httpx.Client / httpx.AsyncClient (by
+# Bound at import so a later swap of httpx2.Client / httpx2.AsyncClient (by
 # instrumentation or test patches) can't break or bypass the isinstance checks.
-_HTTPX_CLIENT = httpx.Client
-_HTTPX_ASYNC_CLIENT = httpx.AsyncClient
+_HTTPX_CLIENT = httpx2.Client
+_HTTPX_ASYNC_CLIENT = httpx2.AsyncClient
+
+_LEGACY_SESSION_WARNING = (
+    "Passing a session created with the httpx package is deprecated and will "
+    "stop working in a future pinotdb release; create it with httpx2 instead "
+    "(httpx2.Client or httpx2.AsyncClient)."
+)
+
+
+def _session_kind(session):
+    """Tell an httpx2 or legacy httpx client apart from anything else.
+
+    Returns ``(is_async, is_legacy)``, or ``None`` for an unknown object.
+    A caller can only hand over an httpx client after importing httpx, so it
+    is looked up in ``sys.modules`` rather than imported (or depended on).
+    """
+    if isinstance(session, _HTTPX_ASYNC_CLIENT):
+        return True, False
+    if isinstance(session, _HTTPX_CLIENT):
+        return False, False
+    legacy = sys.modules.get("httpx")
+    if legacy is None or legacy is httpx2:
+        return None
+    for is_async, name in ((True, "AsyncClient"), (False, "Client")):
+        cls = getattr(legacy, name, None)
+        if isinstance(cls, type) and isinstance(session, cls):
+            return is_async, True
+    return None
+
+
+def _verify_session(session, is_async):
+    kind = _session_kind(session)
+    assert kind is not None and kind[0] == is_async, (
+        f"Unsupported session {type(session).__name__}; expected "
+        f"httpx2.{'AsyncClient' if is_async else 'Client'}."
+    )
+    if kind[1]:
+        warnings.warn(_LEGACY_SESSION_WARNING, FutureWarning, stacklevel=4)
+
+
+def _portable_timeout(timeout):
+    """Turn an httpx.Timeout or httpx2.Timeout into a plain tuple.
+
+    Neither library accepts the other's Timeout class, but both accept a
+    (connect, read, write, pool) tuple; numbers and None pass through as is.
+    """
+    try:
+        return (timeout.connect, timeout.read, timeout.write, timeout.pool)
+    except AttributeError:
+        return timeout
 
 
 def _check_content_encoding(response):
@@ -62,12 +113,10 @@ async def _acheck_content_encoding(response):
 
 def _install_response_guard(session):
     """Add the Content-Encoding check to a session's response hooks, once."""
-    if isinstance(session, _HTTPX_ASYNC_CLIENT):
-        hook = _acheck_content_encoding
-    elif isinstance(session, _HTTPX_CLIENT):
-        hook = _check_content_encoding
-    else:
+    kind = _session_kind(session)
+    if kind is None:
         return
+    hook = _acheck_content_encoding if kind[0] else _check_content_encoding
     hooks = session.event_hooks["response"]
     if hook not in hooks:
         hooks.append(hook)
@@ -225,7 +274,7 @@ class Connection:
 
     def verify_session(self):
         if self.session:
-            assert isinstance(self.session, httpx.Client)
+            _verify_session(self.session, is_async=False)
 
     @check_closed
     def close(self):
@@ -235,7 +284,7 @@ class Connection:
                 cursor.close()
             except exceptions.Error:
                 pass  # already closed
-        # if we're managing the httpx session, attempt to close it
+        # if we're managing the HTTP session, attempt to close it
         if not self.is_session_external and self.session:
             self.session.close()
 
@@ -264,7 +313,7 @@ class Connection:
     @check_closed
     def _cursor(self):
         if not self.session or self.session.is_closed:
-            self.session = httpx.Client(
+            self.session = httpx2.Client(
                 verify=self._kwargs.get('verify_ssl'),
                 timeout=(
                     float(self._kwargs.get('timeout'))
@@ -296,13 +345,13 @@ class AsyncConnection(Connection):
 
     def verify_session(self):
         if self.session:
-            assert isinstance(self.session, httpx.AsyncClient)
+            _verify_session(self.session, is_async=True)
 
     @check_closed
     def _cursor(self):
         """Return a new Cursor Object using the connection."""
         if not self.session or self.session.is_closed:
-            self.session = httpx.AsyncClient(
+            self.session = httpx2.AsyncClient(
                 verify=self._kwargs.get('verify_ssl'),
                 timeout=(
                     float(self._kwargs.get('timeout'))
@@ -329,7 +378,7 @@ class AsyncConnection(Connection):
                 pass  # already closed
 
         await asyncio.gather(*close_reqs)
-        # if we're managing the httpx session, attempt to close it
+        # if we're managing the HTTP session, attempt to close it
         if not self.is_session_external and self.session:
             await self.session.aclose()
 
@@ -432,7 +481,7 @@ class Cursor:
 
         self.auth = None
         if username and password:
-            self.auth = httpx.DigestAuth(username, password)
+            self.auth = httpx2.DigestAuth(username, password)
 
         self.session.headers.update({"Content-Type": "application/json"})
         _install_response_guard(self.session)
@@ -516,11 +565,13 @@ class Cursor:
 
         options = dict(request_options)
         headers = {"X-Correlation-Id": str(uuid.uuid4())}
-        for key, value in httpx.Headers(options.pop("headers", {})).items():
+        for key, value in httpx2.Headers(options.pop("headers", {})).items():
             if key == "x-correlation-id":
                 key = "X-Correlation-Id"
             headers[key] = value
         options["headers"] = headers
+        if "timeout" in options:
+            options["timeout"] = _portable_timeout(options["timeout"])
         if self.auth and self.auth._username and self.auth._password:
             options.setdefault(
                 "auth", (self.auth._username, self.auth._password))
@@ -666,7 +717,7 @@ class Cursor:
 
         Partial or unknown completeness raises ``DatabaseError`` with a
         ``native_result`` attribute unless ``allow_partial=True``. HTTP errors
-        raise ``httpx.HTTPStatusError``. Fetch methods belong to ``execute``;
+        raise ``httpx2.HTTPStatusError``. Fetch methods belong to ``execute``;
         native rows are returned in the result instead.
         """
         query, options = self._prepare_query_request(

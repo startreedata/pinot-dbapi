@@ -6,7 +6,7 @@ This repository contains **`pinotdb`**, a Python DB-API 2.0 client and **SQLAlch
 
 - **DB-API implementation**: `pinotdb/db.py`
   - Entry points: `pinotdb.connect(...)`, `pinotdb.connect_async(...)`
-  - Uses **`httpx`** to POST SQL queries to the broker (default path `/query/sql`).
+  - Uses **`httpx2`** (Pydantic's maintained httpx fork) to POST SQL queries to the broker (default path `/query/sql`).
 - **SQLAlchemy dialect**: `pinotdb/sqlalchemy.py`
   - Dialects: `PinotHTTPDialect`, `PinotHTTPSDialect`, plus multi-stage variants.
   - Uses **`requests`** to fetch metadata from the Pinot **controller** (e.g. `/tables`, `/tables/<table>/schema`).
@@ -17,7 +17,7 @@ This repository contains **`pinotdb`**, a Python DB-API 2.0 client and **SQLAlch
 
 ## Supported Python versions
 
-Declared in `pyproject.toml`: **Python `>=3.10,<4`**.
+Declared in `pyproject.toml`: **Python `>=3.11,<4`**.
 
 ## Local development (recommended)
 
@@ -84,7 +84,7 @@ tox
   - End-to-end behavior against Pinot → `tests/integration/` (requires quickstart)
 - **Keep style consistent**: run `make lint` and keep new code `flake8`-clean.
 - **Be explicit about broker/controller behavior**:
-  - Broker queries go through `httpx` in `pinotdb/db.py`
+  - Broker queries go through `httpx2` in `pinotdb/db.py`
   - Controller metadata goes through `requests` in `pinotdb/sqlalchemy.py`
 
 ## Release (maintainers)

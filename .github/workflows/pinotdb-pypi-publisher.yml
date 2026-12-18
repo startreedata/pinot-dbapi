@@ -117,6 +117,15 @@ jobs:
 
           **Full Changelog**: $COMPARE_URL
           EOF
+      # PyPI goes first: it can refuse a version (even one deleted long ago),
+      # and a refusal here leaves no tag or GitHub Release behind.
+      - name: Publish to PyPI
+        env:
+          PYPI_USERNAME: ${{ secrets.PYPI_USERNAME }}
+          PYPI_PASSWORD: ${{ secrets.PYPI_PASSWORD }}
+        run: |
+          echo "Publishing pinotdb $PINOTDB_VERSION to PyPI"
+          poetry publish --username "$PYPI_USERNAME" --password "$PYPI_PASSWORD"
       - name: Push release tag
         run: |
           git tag "$RELEASE_TAG"
@@ -132,10 +141,3 @@ jobs:
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
-      - name: Publish to PyPI
-        env:
-          PYPI_USERNAME: ${{ secrets.PYPI_USERNAME }}
-          PYPI_PASSWORD: ${{ secrets.PYPI_PASSWORD }}
-        run: |
-          echo "Publishing pinotdb $PINOTDB_VERSION to PyPI"
-          poetry publish --username "$PYPI_USERNAME" --password "$PYPI_PASSWORD"

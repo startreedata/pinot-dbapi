@@ -17,20 +17,28 @@
 # under the License.
 #
 
+# Releases the commit at `ref` as-is. The version bump lands on master through
+# a normal pull request first (`poetry version X.Y.Z`), because master is
+# protected; this workflow never pushes commits, only the release tag.
+
 name: Pinotdb Pypi Publisher
 
 on:
   workflow_dispatch:
     inputs:
       ref:
-        description: 'Branch to release from (default: master)'
+        description: 'Branch, tag or commit to release (default: master)'
         required: false
         default: 'master'
         type: string
       version:
-        description: 'New PinotDB release version (e.g. 9.0.0)'
+        description: 'Version to release; must match pyproject.toml at ref (e.g. 9.2.4)'
         required: true
         type: string
+
+concurrency:
+  group: pinotdb-pypi-publisher
+  cancel-in-progress: false
 
 jobs:
   pinotdb-pypi-publisher:
@@ -38,23 +46,14 @@ jobs:
     name: Pinotdb Pypi Publisher
     permissions:
       contents: write
+    env:
+      RELEASE_REF: ${{ github.event.inputs.ref }}
+      REQUESTED_VERSION: ${{ github.event.inputs.version }}
     steps:
       - uses: actions/checkout@v7
         with:
-          token: ${{ github.token }}
           ref: ${{ github.event.inputs.ref }}
           fetch-depth: 0
-      - name: Validate release ref
-        run: |
-          REF="${{ github.event.inputs.ref }}"
-          if ! git ls-remote --exit-code --heads origin "$REF" >/dev/null 2>&1; then
-            echo "Ref $REF is not a branch on origin"
-            echo "This workflow creates and pushes a version bump commit, so ref must be a branch name."
-            exit 1
-          fi
-          echo "Releasing from ref: $REF"
-          echo "Commit: $(git rev-parse HEAD)"
-          echo "Message: $(git log -1 --pretty=format:'%s')"
       - name: Set up Python 3.10
         uses: actions/setup-python@v7
         with:
@@ -63,37 +62,42 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install poetry
-      - name: Bump version and extract release metadata
-        id: release
+      - name: Check pyproject.toml version
         run: |
-          poetry version "${{ github.event.inputs.version }}"
           PINOTDB_VERSION=$(poetry version -s)
-          RELEASE_TAG="release-${PINOTDB_VERSION}"
-          echo "pinotdb_version=${PINOTDB_VERSION}" >> "$GITHUB_OUTPUT"
-          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
-      - name: Check if release tag already exists
+          if [ "$PINOTDB_VERSION" != "$REQUESTED_VERSION" ]; then
+            echo "::error::pyproject.toml at $RELEASE_REF has version $PINOTDB_VERSION, not $REQUESTED_VERSION. Merge a pull request that runs 'poetry version $REQUESTED_VERSION' first."
+            exit 1
+          fi
+          echo "PINOTDB_VERSION=$PINOTDB_VERSION" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=release-$PINOTDB_VERSION" >> "$GITHUB_ENV"
+          echo "Releasing pinotdb $PINOTDB_VERSION from $RELEASE_REF at $(git rev-parse HEAD): $(git log -1 --pretty=format:'%s')"
+      - name: Check the release does not exist yet
         run: |
-          TAG="${{ steps.release.outputs.release_tag }}"
-          if git tag -l | grep -qx "$TAG"; then
-            echo "Tag $TAG already exists locally"
+          if git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_TAG" >/dev/null; then
+            echo "::error::Tag $RELEASE_TAG already exists on origin."
             exit 1
           fi
-          if git ls-remote --tags origin | grep -q "refs/tags/$TAG$"; then
-            echo "Tag $TAG already exists on remote"
+          STATUS=$(curl -sS -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/pinotdb/$PINOTDB_VERSION/json")
+          if [ "$STATUS" = "200" ]; then
+            echo "::error::pinotdb $PINOTDB_VERSION is already on PyPI."
+            exit 1
+          elif [ "$STATUS" != "404" ]; then
+            echo "::error::PyPI returned HTTP $STATUS while checking for pinotdb $PINOTDB_VERSION."
             exit 1
           fi
+      - name: Build
+        run: poetry build
       - name: Generate changelog
         run: |
-          TAG="${{ steps.release.outputs.release_tag }}"
-          VERSION="${{ steps.release.outputs.pinotdb_version }}"
           PREVIOUS_TAG=$(git tag -l "release-*" --sort=-version:refname | head -n 1)
 
           if [ -n "$PREVIOUS_TAG" ]; then
             CHANGELOG=$(git log --no-merges --pretty=format:"- %s" "$PREVIOUS_TAG..HEAD")
-            COMPARE_URL="https://github.com/${{ github.repository }}/compare/$PREVIOUS_TAG...$TAG"
+            COMPARE_URL="https://github.com/${{ github.repository }}/compare/$PREVIOUS_TAG...$RELEASE_TAG"
           else
             CHANGELOG=$(git log --no-merges --pretty=format:"- %s")
-            COMPARE_URL="https://github.com/${{ github.repository }}/commits/$TAG"
+            COMPARE_URL="https://github.com/${{ github.repository }}/commits/$RELEASE_TAG"
           fi
 
           if [ -z "$CHANGELOG" ]; then
@@ -108,38 +112,23 @@ jobs:
           ## Installation
 
           \`\`\`bash
-          pip install pinotdb==$VERSION
+          pip install pinotdb==$PINOTDB_VERSION
           \`\`\`
 
           **Full Changelog**: $COMPARE_URL
           EOF
-      - name: Configure git
+      - name: Push release tag
         run: |
-          git config --global user.email "dev@pinot.apache.org"
-          git config --global user.name "Apache Pinot Python Library PyPI Release Bot"
-      - name: Commit version bump
-        run: |
-          git add pyproject.toml
-          if git diff --cached --quiet; then
-            echo "No version change detected after poetry version"
-            exit 1
-          fi
-          git commit -m "Update version to pinotdb ${{ steps.release.outputs.pinotdb_version }}"
-      - name: Create release tag
-        run: |
-          git tag "${{ steps.release.outputs.release_tag }}"
-      - name: Push commit and tag
-        run: |
-          git push origin "HEAD:${{ github.event.inputs.ref }}"
-          git push origin "${{ steps.release.outputs.release_tag }}"
+          git tag "$RELEASE_TAG"
+          git push origin "refs/tags/$RELEASE_TAG"
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ steps.release.outputs.release_tag }}
-          name: Release ${{ steps.release.outputs.release_tag }}
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: Release ${{ env.RELEASE_TAG }}
           body_path: changelog.md
           draft: false
-          prerelease: ${{ contains(steps.release.outputs.pinotdb_version, '-') }}
+          prerelease: ${{ contains(env.PINOTDB_VERSION, '-') }}
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -148,6 +137,5 @@ jobs:
           PYPI_USERNAME: ${{ secrets.PYPI_USERNAME }}
           PYPI_PASSWORD: ${{ secrets.PYPI_PASSWORD }}
         run: |
-          poetry build
-          echo "Publishing pinotdb ${{ steps.release.outputs.pinotdb_version }} to PyPI"
-          poetry publish --username $PYPI_USERNAME --password $PYPI_PASSWORD
+          echo "Publishing pinotdb $PINOTDB_VERSION to PyPI"
+          poetry publish --username "$PYPI_USERNAME" --password "$PYPI_PASSWORD"

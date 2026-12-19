@@ -17,7 +17,7 @@ nav_order: 7
 
 ## Prerequisites
 
-- Python 3.10+
+- Python 3.11+
 - [Poetry](https://python-poetry.org/) for dependency management
 - [tox](https://tox.wiki/) for test automation
 - Docker (for integration tests)

@@ -112,14 +112,14 @@ async def _acheck_content_encoding(response):
 
 
 def _install_response_guard(session):
-    """Add the Content-Encoding check to a session's response hooks, once."""
+    """Check Content-Encoding before caller hooks can read the body."""
     kind = _session_kind(session)
     if kind is None:
         return
     hook = _acheck_content_encoding if kind[0] else _check_content_encoding
     hooks = session.event_hooks["response"]
     if hook not in hooks:
-        hooks.append(hook)
+        hooks.insert(0, hook)
 
 
 class Type(Enum):

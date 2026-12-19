@@ -1300,7 +1300,7 @@ class ContentEncodingGuardTest(TestCase):
 
         self.assertEqual(
             session.event_hooks['response'],
-            [existing_hook, db._check_content_encoding])
+            [db._check_content_encoding, existing_hook])
 
     def test_guards_session_created_by_connection(self):
         connection = db.Connection(host='localhost')
@@ -1377,14 +1377,19 @@ class LegacyHttpxSessionTest(TestCase):
             session.event_hooks['response'], [db._check_content_encoding])
 
     def test_accepts_legacy_async_session_with_warning(self):
+        async def existing_hook(response):
+            pass
+
         session = self.legacy.AsyncClient()
+        session.event_hooks['response'].append(existing_hook)
 
         with self.assertWarnsRegex(FutureWarning, 'create it with httpx2'):
             connection = db.AsyncConnection(host='localhost', session=session)
         connection.cursor()
 
         self.assertEqual(
-            session.event_hooks['response'], [db._acheck_content_encoding])
+            session.event_hooks['response'],
+            [db._acheck_content_encoding, existing_hook])
 
     def test_rejects_legacy_session_of_the_wrong_kind(self):
         with self.assertRaisesRegex(AssertionError, 'expected httpx2.Client'):

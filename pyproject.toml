@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "pinotdb"
-version = "10.0.2"
+version = "10.0.3"
 description = "Python DB-API and SQLAlchemy dialect for Pinot."
 authors = ["Beto Dealmeida <beto@dealmeida.net>", "Devesh Agrawal <devesh.agrawal@gmail.com>", "Xiang Fu <xiangfu.1024@gmail.com>", "Rong Rong <rongr@apache.org>"]
 license = "MIT"

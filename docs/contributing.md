@@ -88,19 +88,19 @@ pinotdb/
 
 The preferred release method is the [Pinotdb Pypi Publisher](https://github.com/startreedata/pinot-dbapi/actions/workflows/pinotdb-pypi-publisher.yml) GitHub Actions workflow.
 
-It handles version bumping, changelog generation, tagging, GitHub Release creation, and PyPI publishing automatically.
+First, run `poetry version <new_version>` and merge the `pyproject.toml` change through a pull request.
+Then run the workflow with the same version. It verifies the version at `ref`, builds the package, generates the changelog, and publishes to PyPI before pushing the tag and creating the GitHub Release.
 
 ### Workflow Inputs
 
 | Input | Description | Default |
 |-------|-------------|---------|
-| `ref` | Branch to release from | `master` |
-| `version` | Version to release (e.g. `9.0.1`) | -- |
+| `ref` | Branch, tag, or commit to release | `master` |
+| `version` | Must match `pyproject.toml` at `ref` | -- |
 
 ### Required Secrets
 
 | Secret | Description |
 |--------|-------------|
-| `RELEASE_PAT` | GitHub PAT with push access to protected branches |
 | `PYPI_USERNAME` | PyPI username (or `__token__` for API token auth) |
 | `PYPI_PASSWORD` | PyPI password or API token |
